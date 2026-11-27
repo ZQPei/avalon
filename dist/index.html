@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="room-server" content="">
+  <meta name="theme-color" content="#101522">
+  <meta name="description" content="阿瓦隆（The Resistance: Avalon）网页联机与面杀发牌助手，支持 5–10 人完整线上局、面杀匿名任务与离线单机传阅发牌。">
+  <title>阿瓦隆 · Avalon</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23162036'/%3E%3Cpath d='M32 10L50 18V33C50 44.5 42.2 52.8 32 56C21.8 52.8 14 44.5 14 33V18L32 10Z' fill='none' stroke='%23d6b062' stroke-width='3.5'/%3E%3Cpath d='M32 19V44M23 28H41' stroke='%23d6b062' stroke-width='3.5' stroke-linecap='round'/%3E%3C/svg%3E">
+  <script>
+    (function () {
+      const key = 'play-hub-theme';
+      try {
+        const saved = localStorage.getItem(key);
+        if (saved === 'light' || saved === 'dark') {
+          document.documentElement.dataset.theme = saved;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button type="button" class="brand" id="brand-home" title="返回首页">
+        <svg class="brand-crest" viewBox="0 0 36 36" aria-hidden="true">
+          <path d="M18 3L31 8.5V18.5C31 26.2 25.4 31.6 18 33.8C10.6 31.6 5 26.2 5 18.5V8.5L18 3Z" fill="none" stroke="currentColor" stroke-width="2.2"/>
+          <path d="M18 10V26M12 16H24" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+        <span class="brand-text">
+          <strong>阿瓦隆</strong>
+          <small>AVALON</small>
+        </span>
+      </button>
+      <div class="topbar-actions">
+        <button type="button" class="pill-btn room-pill" id="topbar-room-btn" hidden></button>
+        <button type="button" class="pill-btn" id="rules-btn">规则图鉴</button>
+        <button type="button" class="pill-btn" id="theme-btn" aria-pressed="false" title="切换深浅色主题">深色</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="app" class="container" aria-live="polite"></main>
+
+  <dialog id="modal" class="modal" aria-labelledby="modal-title"></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>
