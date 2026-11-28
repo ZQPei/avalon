@@ -9,7 +9,8 @@ routes = [
 ]
 
 [vars]
-GAME_URL = "https://zqpei.github.io/game/avalon/"
+GAME_URL = "https://zqlab.top/game/avalon/"
+ALLOWED_ORIGINS = "https://zqlab.top,https://www.zqlab.top,https://zqpei.github.io"
 
 [[durable_objects.bindings]]
 name = "ROOMS"

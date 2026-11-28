@@ -22,6 +22,23 @@ function errorResponse(error) {
   return json({ error: error.message }, error.status);
 }
 
+function allowedOriginsFor(env) {
+  const list = String(env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  const primary = new URL(env.GAME_URL).origin;
+  if (!list.includes(primary)) list.unshift(primary);
+  return list;
+}
+
+function publicGameUrl(env, origin) {
+  if (origin && allowedOriginsFor(env).includes(origin)) {
+    return new URL(new URL(env.GAME_URL).pathname, origin).href;
+  }
+  return env.GAME_URL;
+}
+
 export class Room extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
@@ -35,7 +52,7 @@ export class Room extends DurableObject {
       return await this.ctx.blockConcurrencyWhile(async () => {
         const storage = this.ctx.storage;
         const room = await storage.get('room');
-        const publicOrigin = this.env.GAME_URL;
+        const publicOrigin = publicGameUrl(this.env, headers.get('Origin'));
         let result;
         let updatedRoom = room;
         try {
@@ -90,8 +107,11 @@ export class Room extends DurableObject {
 
 async function route(request, url, env) {
   const { method } = request;
+  if (method === 'GET' && url.pathname === '/') {
+    return Response.redirect(env.GAME_URL, 302);
+  }
   if (method === 'GET' && url.pathname === '/api/health') {
-    return json({ online: true, publicOrigin: env.GAME_URL });
+    return json({ online: true, publicOrigin: publicGameUrl(env, request.headers.get('Origin')) });
   }
   if (method === 'POST' && url.pathname === '/api/rooms') {
     const address = request.headers.get('CF-Connecting-IP');
@@ -118,8 +138,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const origin = request.headers.get('Origin');
-    const allowedOrigin = new URL(env.GAME_URL).origin;
-    if (origin && origin !== allowedOrigin) {
+    const allowedOrigins = allowedOriginsFor(env);
+    if (origin && !allowedOrigins.includes(origin)) {
       return json({ error: '请从游戏页面打开联机。' }, 403);
     }
     let response;
@@ -132,7 +152,7 @@ export default {
     }
     const headers = new Headers(response.headers);
     headers.set('Vary', 'Origin');
-    if (origin) headers.set('Access-Control-Allow-Origin', allowedOrigin);
+    if (origin) headers.set('Access-Control-Allow-Origin', origin);
     if (request.method === 'OPTIONS') {
       headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
       headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
