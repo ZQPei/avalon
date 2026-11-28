@@ -14,7 +14,11 @@ import { getMatchSqlite, listMatchesSqlite, saveMatchSqlite } from './history-se
 
 const STATS_DO_NAME = '__STATS__';
 const HISTORY_DO_NAME = '__HISTORY__';
+const PRESENCE_DO_NAME = '__PRESENCE__';
+const PRESENCE_TTL_MS = 75 * 1000;
+const MEMBER_ONLINE_TTL_MS = 15 * 1000;
 const matchDetailRoute = /^\/api\/matches\/([a-z0-9_-]{6,64})$/;
+const VALID_GAME_SLUG = /^[a-z0-9-]{1,32}$/;
 
 function json(body, status = 200) {
   return Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -54,6 +58,66 @@ async function computeVisitorHash(headers) {
 }
 
 export class Room extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.presence = new Map(); // visitorHash -> { game, seenAt }
+    this.memberLastSeen = new Map(); // memberId -> timestamp
+  }
+
+  summarizePresence(gameFilter = '') {
+    const now = Date.now();
+    const byGame = {};
+    let totalOnline = 0;
+    for (const [key, entry] of this.presence) {
+      if (now - entry.seenAt > PRESENCE_TTL_MS) {
+        this.presence.delete(key);
+        continue;
+      }
+      totalOnline += 1;
+      byGame[entry.game] = (byGame[entry.game] || 0) + 1;
+    }
+    return {
+      totalOnline,
+      gameOnline: gameFilter ? (byGame[gameFilter] || 0) : totalOnline,
+      byGame,
+    };
+  }
+
+  async handlePresenceRequest(request, url) {
+    const { method, headers } = request;
+    const gameParam = String(url.searchParams.get('game') || '').trim().toLowerCase();
+    if (method === 'GET') {
+      return json(this.summarizePresence(VALID_GAME_SLUG.test(gameParam) ? gameParam : ''), 200);
+    }
+    if (method === 'POST') {
+      let data = {};
+      try { data = await request.json(); } catch {}
+      const rawGame = String(data?.game || gameParam || 'hub').trim().toLowerCase();
+      const game = VALID_GAME_SLUG.test(rawGame) ? rawGame : 'hub';
+      const rawVid = String(data?.visitorId || headers.get('X-Visitor-Id') || headers.get('CF-Connecting-IP') || '');
+      const hash = await hashVisitor(rawVid);
+      if (hash) {
+        if (data?.leave) {
+          this.presence.delete(hash);
+        } else {
+          this.presence.set(hash, { game, seenAt: Date.now() });
+        }
+      }
+      return json(this.summarizePresence(game), 200);
+    }
+    return json({ error: '请求方式无效。' }, 405);
+  }
+
+  attachMemberOnlineStatus(roomView) {
+    if (!roomView || !Array.isArray(roomView.members)) return;
+    const now = Date.now();
+    if (roomView.you) this.memberLastSeen.set(roomView.you, now);
+    roomView.members = roomView.members.map(m => {
+      const seen = this.memberLastSeen.get(m.id) || 0;
+      return { ...m, online: m.id === roomView.you || (now - seen < MEMBER_ONLINE_TTL_MS) };
+    });
+  }
+
   async handleStatsRequest(request, url) {
     const { method, headers } = request;
     if (method === 'GET' && url.pathname === '/api/stats') {
@@ -139,6 +203,13 @@ export class Room extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname === '/api/presence') {
+      try {
+        return await this.handlePresenceRequest(request, url);
+      } catch (error) {
+        return errorResponse(error);
+      }
+    }
     if (url.pathname.startsWith('/api/stats') || url.pathname === '/internal/stats/record') {
       try {
         return await this.handleStatsRequest(request, url);
@@ -169,6 +240,11 @@ export class Room extends DurableObject {
         let result;
         let updatedRoom = room;
         try {
+          if (room && headers.get('Authorization')) {
+            const auth = headers.get('Authorization');
+            const caller = room.members?.find(m => auth === 'Bearer ' + m.token);
+            if (caller) this.memberLastSeen.set(caller.id, Date.now());
+          }
           if (method === 'POST' && !endpoint) {
             if (room && Date.now() - room.touched < roomLifetime) {
               return json({ error: '房间码冲突，请重试创建房间。' }, 409);
@@ -206,6 +282,9 @@ export class Room extends DurableObject {
             this.forwardMatchRecord(result.matchRecord);
           }
         }
+        if (result?.body?.room) {
+          this.attachMemberOnlineStatus(result.body.room);
+        }
         return json(result.body, result.status);
       });
     } catch (error) {
@@ -242,6 +321,9 @@ async function route(request, url, env) {
   }
   if (method === 'GET' && url.pathname === '/api/health') {
     return json({ online: true, publicOrigin: publicGameUrl(env, request.headers.get('Origin')) });
+  }
+  if (url.pathname === '/api/presence' && (method === 'GET' || method === 'POST')) {
+    return env.ROOMS.getByName(PRESENCE_DO_NAME).fetch(request);
   }
   if (
     (method === 'GET' && url.pathname === '/api/stats') ||

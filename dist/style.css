@@ -550,6 +550,20 @@ a {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.presence-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
+  background: var(--muted);
+  opacity: 0.45;
+}
+.presence-dot.online {
+  background: var(--ok);
+  opacity: 1;
+  box-shadow: 0 0 6px color-mix(in srgb, var(--ok) 65%, transparent);
+}
 
 .tag {
   display: inline-flex;

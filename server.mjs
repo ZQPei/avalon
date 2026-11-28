@@ -20,6 +20,8 @@ const rooms = new Map();
 const roomLimit = 200;
 let statsStore = createEmptyStats();
 const matchHistory = [];
+const presenceMap = new Map();
+const memberLastSeen = new Map();
 const matchDetailRoute = /^\/api\/matches\/([a-z0-9_-]{6,64})$/;
 
 const media = {
@@ -48,6 +50,27 @@ async function handleApi(request, response, url) {
   const { method, headers } = request;
   if (method === 'GET' && url.pathname === '/api/health') {
     return json(response, 200, { online: true, publicOrigin });
+  }
+  if (url.pathname === '/api/presence' && (method === 'GET' || method === 'POST')) {
+    const now = Date.now();
+    let gameFilter = String(url.searchParams.get('game') || '').trim().toLowerCase();
+    if (method === 'POST') {
+      const data = await readJson(headers['content-type'] || 'application/json', request).catch(() => ({}));
+      gameFilter = String(data?.game || gameFilter || 'hub').trim().toLowerCase();
+      const hash = await hashVisitor(data?.visitorId || headers['x-visitor-id'] || request.socket.remoteAddress || '');
+      if (hash) {
+        if (data?.leave) presenceMap.delete(hash);
+        else presenceMap.set(hash, { game: gameFilter, seenAt: now });
+      }
+    }
+    const byGame = {};
+    let totalOnline = 0;
+    for (const [k, v] of presenceMap) {
+      if (now - v.seenAt > 75000) { presenceMap.delete(k); continue; }
+      totalOnline += 1;
+      byGame[v.game] = (byGame[v.game] || 0) + 1;
+    }
+    return json(response, 200, { totalOnline, gameOnline: gameFilter ? (byGame[gameFilter] || 0) : totalOnline, byGame });
   }
   if (method === 'GET' && url.pathname === '/api/stats') {
     const days = Number(url.searchParams.get('days') || 30);
@@ -119,6 +142,15 @@ async function handleApi(request, response, url) {
   }
   const current = rooms.get(id);
   if (current && current.members.length === 0) rooms.delete(id);
+  if (result.body?.room?.members) {
+    const now = Date.now();
+    const roomPrefix = id + ':';
+    if (result.body.room.you) memberLastSeen.set(roomPrefix + result.body.room.you, now);
+    result.body.room.members = result.body.room.members.map(m => ({
+      ...m,
+      online: m.id === result.body.room.you || (now - (memberLastSeen.get(roomPrefix + m.id) || 0) < 15000),
+    }));
+  }
   return json(response, result.status, result.body);
 }
 

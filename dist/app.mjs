@@ -1038,6 +1038,7 @@ function renderLobby() {
         <li class="seat-item ${isMe ? 'is-me' : ''}">
           <div class="seat-left">
             <span class="seat-num">${m.seat}</span>
+            <i class="presence-dot ${m.online !== false ? 'online' : ''}" title="${m.online !== false ? '在线' : '暂离/掉线'}"></i>
             <span class="seat-name">${esc(m.name)}</span>
             ${isHost ? '<span class="tag gold">房主</span>' : ''}
             ${isMe ? '<span class="tag">你</span>' : ''}
