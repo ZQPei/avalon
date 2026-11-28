@@ -1100,6 +1100,67 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+.modal-tabs {
+  display: inline-flex;
+  gap: 0.35rem;
+  padding: 0.25rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-elev);
+  margin-bottom: 0.9rem;
+}
+
+.modal-tab {
+  min-height: 32px;
+  padding: 0.25rem 0.85rem;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.modal-tab.active {
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+
+.match-list {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.match-item {
+  width: 100%;
+  text-align: left;
+  padding: 0.78rem 0.9rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg-elev);
+  display: grid;
+  gap: 0.35rem;
+  transition: border-color 0.14s;
+}
+
+.match-item:hover {
+  border-color: var(--gold);
+}
+
+.match-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.match-players-line {
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
 /* Toast */
 .toast {
   position: fixed;

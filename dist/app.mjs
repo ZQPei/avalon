@@ -451,34 +451,287 @@ function renderStatsContent(report) {
   `;
 }
 
-async function openStatsModal() {
+function formatDuration(sec) {
+  if (!sec || sec < 1) return '';
+  if (sec < 60) return `${sec} 秒`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return s ? `${m} 分 ${s} 秒` : `${m} 分钟`;
+}
+
+function buildAvalonCopyText(m) {
+  const winText = m.winner === 'good' ? '蓝方获胜' : m.winner === 'evil' ? '红方获胜' : '复盘亮牌';
+  const lines = [
+    `【阿瓦隆战报】${m.timeText} · ${m.playerCount}人${m.mode === 'dealer' ? '面杀局' : '线上局'}`,
+    `结果：${winText}（蓝 ${m.goodScore} : ${m.evilScore} 红）`,
+    m.lastEvent ? `说明：${m.lastEvent}` : '',
+    '',
+    '玩家身份：',
+    ...m.players.map(p => `${p.seat}号 ${p.name} - ${p.roleName}（${p.team === 'good' ? '蓝' : '红'}）`),
+  ];
+  const doneQuests = (m.quests || []).filter(q => q.status !== 'pending');
+  if (doneQuests.length) {
+    lines.push('', '任务进程：');
+    for (const q of doneQuests) {
+      const teamText = (q.team || [])
+        .map(id => {
+          const p = m.players.find(x => x.id === id);
+          return p ? `${p.seat}号${p.name}` : id;
+        })
+        .join('、');
+      const countText = q.successCount !== null ? `（${q.successCount}成${q.failCount}败）` : '';
+      lines.push(`第${q.round}轮：${q.status === 'success' ? '成功' : '失败'}${countText}${teamText ? ' · 出战：' + teamText : ''}`);
+    }
+  }
+  return lines.filter(Boolean).join('\n');
+}
+
+function renderMatchListContent(data) {
+  if (!data.matches || data.matches.length === 0) {
+    return `<div class="banner"><span>暂无已完赛的对局记录。完整打完一局（或面杀亮牌复盘）后会自动永久归档在这里。</span></div>`;
+  }
+  return `
+    <div class="muted small" style="margin-bottom: 0.65rem;">共归档 <strong>${data.total}</strong> 局完整战报，点击任意一局查看玩家身份与全过程复盘：</div>
+    <div class="match-list">
+      ${data.matches
+        .map(m => {
+          const winTag =
+            m.winner === 'good'
+              ? '<span class="tag good">蓝方胜</span>'
+              : m.winner === 'evil'
+                ? '<span class="tag evil">红方胜</span>'
+                : '<span class="tag gold">复盘</span>';
+          const names = m.players.map(p => `${p.seat}号${p.name}(${p.roleName})`).join(' · ');
+          return `
+            <button type="button" class="match-item" data-match-id="${esc(m.id)}">
+              <div class="match-item-head">
+                <strong>${esc(m.timeText)} · ${m.playerCount}人${m.mode === 'dealer' ? '面杀' : '线上'}（${m.goodScore}:${m.evilScore}）</strong>
+                <div class="btn-row">${winTag}<span class="tag">${esc(m.roomId)}</span></div>
+              </div>
+              <div class="match-players-line">${esc(names)}</div>
+            </button>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
+function renderMatchDetailContent(m) {
+  const playerById = id => m.players.find(p => p.id === id);
+  const winLabel = m.winner === 'good' ? '蓝方获胜' : m.winner === 'evil' ? '红方获胜' : '复盘亮牌';
+  const winTone = m.winner === 'good' ? 'good' : m.winner === 'evil' ? 'warn' : 'gold';
+  const dur = formatDuration(m.durationSec);
+
+  const playerCards = m.players
+    .map(
+      p => `
+        <div class="player-tile revealed-${p.team}">
+          <div class="player-head">
+            <span class="seat-num">${p.seat}</span>
+            <strong class="seat-name" style="flex:1;">${esc(p.name)}</strong>
+          </div>
+          <div class="player-badges">
+            <span class="tag ${p.team}">${esc(p.roleName)}</span>
+          </div>
+        </div>
+      `,
+    )
+    .join('');
+
+  const questRows = (m.quests || [])
+    .filter(q => q.status !== 'pending')
+    .map(q => {
+      const team = (q.team || [])
+        .map(id => {
+          const p = playerById(id);
+          return p ? `${p.seat}号${p.name}` : id;
+        })
+        .join('、');
+      const votes = q.successCount !== null ? `${q.successCount}成 / ${q.failCount}败` : '手动记录';
+      return `<tr>
+        <td>第 ${q.round} 轮</td>
+        <td><span class="tag ${q.status === 'success' ? 'good' : 'evil'}">${q.status === 'success' ? '成功' : '失败'}</span></td>
+        <td>${esc(votes)}</td>
+        <td>${esc(team || '—')}</td>
+      </tr>`;
+    })
+    .join('');
+
+  let proposalTable = '';
+  if (m.proposalHistory && m.proposalHistory.length > 0) {
+    const headers = m.players.map(p => `<th title="${esc(p.name)}">${p.seat}号</th>`).join('');
+    const rows = m.proposalHistory
+      .map(item => {
+        const leader = playerById(item.leaderId);
+        const cells = m.players
+          .map(p => {
+            const onTeam = item.team.includes(p.id);
+            const yes = item.votes[p.id];
+            return `<td>${onTeam ? '★' : ''}${yes ? '<span class="vote-yes">赞</span>' : '<span class="vote-no">反</span>'}</td>`;
+          })
+          .join('');
+        return `<tr><td>R${item.round}-${item.attempt}·${leader?.seat ?? ''}号</td>${cells}<td>${item.approved ? '<span class="tag good">通</span>' : '<span class="tag evil">否</span>'}</td></tr>`;
+      })
+      .join('');
+    proposalTable = `
+      <div class="rules-section">
+        <h3>完整组队与全员投票记录（★ 出战）</h3>
+        <div class="table-scroll">
+          <table class="history-table">
+            <thead><tr><th>轮次·队长</th>${headers}<th>结果</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  const ladyLogs = m.lady?.logs?.length
+    ? `<div class="rules-section">
+        <h3>湖中女神查验记录</h3>
+        <div class="muted small">
+          ${m.lady.logs
+            .map(log => {
+              const a = playerById(log.inspectorId);
+              const b = playerById(log.targetId);
+              return `• 第 ${log.round} 轮：${a?.seat}号 ${esc(a?.name)} 查验了 ${b?.seat}号 ${esc(b?.name)}（${log.team === 'good' ? '蓝方好人' : '红方坏人'}）`;
+            })
+            .join('<br>')}
+        </div>
+      </div>`
+    : '';
+
+  const assassinHtml = m.assassination?.targetId
+    ? `<div class="banner ${m.assassination.hit ? 'warn' : 'good'}" style="margin-bottom: 0.9rem;">
+        <span>刺杀环节：<strong>${esc(playerById(m.assassination.assassinId)?.name)}</strong> 指认了 <strong>${esc(playerById(m.assassination.targetId)?.name)}</strong>（${m.assassination.hit ? '命中梅林！' : '未命中梅林'}）</span>
+      </div>`
+    : '';
+
+  return `
+    <div class="btn-row" style="justify-content: space-between; margin-bottom: 0.8rem;">
+      <button type="button" class="btn btn-sm" data-modal-tab="history">← 返回对局列表</button>
+      <button type="button" class="btn btn-sm btn-primary" data-copy-match>复制微信战报</button>
+    </div>
+    <div class="banner ${winTone}" style="margin-bottom: 0.9rem;">
+      <div>
+        <strong>${winLabel} · ${m.playerCount}人${m.mode === 'dealer' ? '面杀局' : '线上局'}（蓝 ${m.goodScore} : ${m.evilScore} 红）</strong>
+        <div class="small muted">${esc(m.timeText)}${dur ? ` · 用时 ${dur}` : ''} · 房间 ${esc(m.roomId)}</div>
+        <div class="small" style="margin-top:0.2rem;">${esc(m.lastEvent || '')}</div>
+      </div>
+    </div>
+    ${assassinHtml}
+    <div class="rules-section">
+      <h3>全员身份（${m.playerCount} 人）</h3>
+      <div class="players-grid">${playerCards}</div>
+    </div>
+    ${
+      questRows
+        ? `<div class="rules-section">
+            <h3>任务结果</h3>
+            <div class="table-scroll">
+              <table class="history-table" style="min-width: 360px;">
+                <thead><tr><th>轮次</th><th>结果</th><th>票数</th><th>出战队员</th></tr></thead>
+                <tbody>${questRows}</tbody>
+              </table>
+            </div>
+          </div>`
+        : ''
+    }
+    ${proposalTable}
+    ${ladyLogs}
+  `;
+}
+
+let activeMatchDetail = null;
+
+function renderModalTabs(activeTab) {
+  return `
+    <div class="modal-tabs" role="tablist">
+      <button type="button" class="modal-tab ${activeTab === 'stats' ? 'active' : ''}" data-modal-tab="stats">数据统计</button>
+      <button type="button" class="modal-tab ${activeTab === 'history' ? 'active' : ''}" data-modal-tab="history">对局记录</button>
+    </div>
+  `;
+}
+
+async function openStatsModal(tab = 'stats') {
+  activeMatchDetail = null;
   modalEl.innerHTML = `
     <div class="modal-header">
-      <h2 id="modal-title">阿瓦隆使用统计</h2>
+      <h2 id="modal-title">阿瓦隆战绩与复盘</h2>
       <button type="button" class="btn btn-sm" data-modal-close>关闭</button>
     </div>
-    <p class="muted">正在加载每日与累积统计数据…</p>
+    ${renderModalTabs(tab)}
+    <p class="muted">正在加载数据…</p>
   `;
   if (!modalEl.open) modalEl.showModal();
   try {
-    const report = await apiRequest('/api/stats?days=30');
+    if (tab === 'history') {
+      const data = await apiRequest('/api/matches?limit=30');
+      modalEl.innerHTML = `
+        <div class="modal-header">
+          <h2 id="modal-title">阿瓦隆战绩与复盘</h2>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sm" data-modal-tab="history">刷新</button>
+            <button type="button" class="btn btn-sm" data-modal-close>关闭</button>
+          </div>
+        </div>
+        ${renderModalTabs('history')}
+        ${renderMatchListContent(data)}
+      `;
+    } else {
+      const report = await apiRequest('/api/stats?days=30');
+      modalEl.innerHTML = `
+        <div class="modal-header">
+          <h2 id="modal-title">阿瓦隆战绩与复盘</h2>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sm" data-modal-tab="stats">刷新</button>
+            <button type="button" class="btn btn-sm" data-modal-close>关闭</button>
+          </div>
+        </div>
+        ${renderModalTabs('stats')}
+        ${renderStatsContent(report)}
+      `;
+    }
+  } catch (err) {
     modalEl.innerHTML = `
       <div class="modal-header">
-        <h2 id="modal-title">阿瓦隆使用统计</h2>
-        <div class="btn-row">
-          <button type="button" class="btn btn-sm" data-stats-refresh>刷新</button>
-          <button type="button" class="btn btn-sm" data-modal-close>关闭</button>
-        </div>
+        <h2 id="modal-title">阿瓦隆战绩与复盘</h2>
+        <button type="button" class="btn btn-sm" data-modal-close>关闭</button>
       </div>
-      ${renderStatsContent(report)}
+      ${renderModalTabs(tab)}
+      <div class="banner warn"><span>${esc(err.message || '暂时无法获取数据。')}</span></div>
+    `;
+  }
+}
+
+async function openMatchDetail(matchId) {
+  modalEl.innerHTML = `
+    <div class="modal-header">
+      <h2 id="modal-title">对局过程复盘</h2>
+      <button type="button" class="btn btn-sm" data-modal-close>关闭</button>
+    </div>
+    <p class="muted">正在加载对局详情…</p>
+  `;
+  if (!modalEl.open) modalEl.showModal();
+  try {
+    const data = await apiRequest('/api/matches/' + encodeURIComponent(matchId));
+    activeMatchDetail = data.match;
+    modalEl.innerHTML = `
+      <div class="modal-header">
+        <h2 id="modal-title">对局过程复盘</h2>
+        <button type="button" class="btn btn-sm" data-modal-close>关闭</button>
+      </div>
+      ${renderMatchDetailContent(data.match)}
     `;
   } catch (err) {
     modalEl.innerHTML = `
       <div class="modal-header">
-        <h2 id="modal-title">阿瓦隆使用统计</h2>
+        <h2 id="modal-title">对局过程复盘</h2>
         <button type="button" class="btn btn-sm" data-modal-close>关闭</button>
       </div>
-      <div class="banner warn"><span>${esc(err.message || '暂时无法获取统计数据。')}</span></div>
+      <div class="banner warn"><span>${esc(err.message || '加载对局详情失败。')}</span></div>
+      <div style="margin-top:0.8rem;"><button type="button" class="btn btn-sm" data-modal-tab="history">← 返回对局列表</button></div>
     `;
   }
 }
@@ -1559,9 +1812,21 @@ rulesBtn.addEventListener('click', openRulesModal);
 modalEl.addEventListener('click', event => {
   if (event.target === modalEl || event.target.closest('[data-modal-close]')) {
     modalEl.close();
+    return;
   }
-  if (event.target.closest('[data-stats-refresh]')) {
-    void openStatsModal();
+  const tabBtn = event.target.closest('[data-modal-tab]');
+  if (tabBtn) {
+    void openStatsModal(tabBtn.dataset.modalTab);
+    return;
+  }
+  const matchBtn = event.target.closest('[data-match-id]');
+  if (matchBtn) {
+    void openMatchDetail(matchBtn.dataset.matchId);
+    return;
+  }
+  if (event.target.closest('[data-copy-match]') && activeMatchDetail) {
+    void copyText(buildAvalonCopyText(activeMatchDetail), '战报已复制，去微信群粘贴复盘吧');
+    return;
   }
   const copyCode = event.target.closest('[data-copy-code]');
   if (copyCode) void copyText(copyCode.dataset.copyCode, '已复制房间号');
@@ -1876,6 +2141,7 @@ async function init() {
   const params = new URLSearchParams(location.search);
   const urlCode = normalizeCode(params.get('room'));
   const wantStats = params.get('stats') === '1';
+  const wantHistory = params.get('history') === '1';
   if (ROOM_CODE_RE.test(urlCode)) {
     state.requestedRoom = urlCode;
   }
@@ -1886,8 +2152,8 @@ async function init() {
     if (resumed) return;
   }
   if (state.screen === 'home') render();
-  if (wantStats && state.onlineAvailable) {
-    void openStatsModal();
+  if (state.onlineAvailable && (wantHistory || wantStats)) {
+    void openStatsModal(wantHistory ? 'history' : 'stats');
   }
 }
 

@@ -5,6 +5,7 @@ import { BOARD_CONFIGS, buildRoleDeck, computeVision } from '../dist/engine/role
 import { applyAction, createGame, viewForPlayer } from '../dist/engine/game.mjs';
 import { createRoom, newRoomId, roomCodePattern, roomRequest } from '../room-service.mjs';
 import { applyStatsEvent, beijingDateKey, buildStatsReport, createEmptyStats } from '../stats-service.mjs';
+import { buildMatchRecord, matchSummaryItem } from '../history-service.mjs';
 import { generateQrMatrix, generateQrSvg } from '../dist/qr.mjs';
 
 function makePlayers(n) {
@@ -310,4 +311,34 @@ test('stats service tracks daily (Beijing time) and cumulative unique players & 
   assert.equal(report.totals.roomsCreated, 2);
   assert.equal(report.daily[1].date, '2026-11-28');
   assert.equal(report.daily[1].uniquePlayers, 5);
+});
+
+test('match history records completed Avalon game players, quests, proposals, and result', () => {
+  const code = newRoomId();
+  const created = createRoom(code, { name: '房主', mode: 'dealer' }, 'https://zqlab.top/game/avalon/');
+  const room = created.room;
+  const hostAuth = 'Bearer ' + created.body.token;
+  for (let i = 2; i <= 5; i++) {
+    roomRequest(room, {
+      method: 'POST',
+      endpoint: 'join',
+      data: { name: `玩家${i}` },
+      publicOrigin: 'https://zqlab.top/game/avalon/',
+    });
+  }
+  roomRequest(room, { method: 'POST', endpoint: 'start', data: {}, authorization: hostAuth, publicOrigin: 'https://zqlab.top/game/avalon/' });
+  const revealed = roomRequest(room, {
+    method: 'POST',
+    endpoint: 'action',
+    data: { action: { type: 'DEALER_REVEAL' } },
+    authorization: hostAuth,
+    publicOrigin: 'https://zqlab.top/game/avalon/',
+  });
+  assert.ok(revealed.matchRecord);
+  assert.equal(revealed.matchRecord.players.length, 5);
+  assert.equal(revealed.matchRecord.roomId, code);
+  const summary = matchSummaryItem(revealed.matchRecord);
+  assert.equal(summary.players.length, 5);
+  assert.ok(summary.players.every(p => p.name && p.roleName));
+  assert.ok(buildMatchRecord(room));
 });

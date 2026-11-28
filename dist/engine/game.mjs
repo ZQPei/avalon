@@ -116,6 +116,7 @@ export function createGame({ players, options = {}, mode = 'full', ownerId = nul
 
   return {
     mode,
+    startedAt: Date.now(),
     ownerId: ownerId || gamePlayers[0].id,
     options: built.options,
     activeRoles: built.deck,
