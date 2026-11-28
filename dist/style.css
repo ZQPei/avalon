@@ -1025,6 +1025,81 @@ a {
   gap: 0.25rem;
 }
 
+/* Stats Dashboard */
+.stats-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+
+.kpi-card {
+  padding: 0.78rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg-elev);
+  display: grid;
+  gap: 0.22rem;
+}
+
+.kpi-label {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.kpi-main {
+  font-size: 1.38rem;
+  font-weight: 800;
+  color: var(--gold);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-sub {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.stats-bars {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 0.3rem;
+  align-items: end;
+  height: 112px;
+  padding: 0.7rem 0.55rem 0.4rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg-elev);
+  margin-bottom: 0.9rem;
+}
+
+.bar-col {
+  display: grid;
+  justify-items: center;
+  align-content: end;
+  gap: 0.28rem;
+  height: 100%;
+}
+
+.bar-fill {
+  width: 100%;
+  max-width: 22px;
+  min-height: 3px;
+  border-radius: 4px 4px 2px 2px;
+  background: linear-gradient(180deg, var(--gold), color-mix(in srgb, var(--gold) 45%, var(--good)));
+}
+
+.bar-fill.zero {
+  background: var(--line);
+  opacity: 0.5;
+}
+
+.bar-day {
+  font-size: 0.65rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Toast */
 .toast {
   position: fixed;

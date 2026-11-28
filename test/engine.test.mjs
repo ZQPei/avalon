@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { BOARD_CONFIGS, buildRoleDeck, computeVision } from '../dist/engine/roles.mjs';
 import { applyAction, createGame, viewForPlayer } from '../dist/engine/game.mjs';
 import { createRoom, newRoomId, roomCodePattern, roomRequest } from '../room-service.mjs';
+import { applyStatsEvent, beijingDateKey, buildStatsReport, createEmptyStats } from '../stats-service.mjs';
 import { generateQrMatrix, generateQrSvg } from '../dist/qr.mjs';
 
 function makePlayers(n) {
@@ -271,4 +272,42 @@ test('QR code generator produces valid square matrix and SVG', () => {
   const svg = generateQrSvg(url);
   assert.ok(svg.startsWith('<svg '));
   assert.ok(svg.includes('viewBox='));
+});
+
+test('stats service tracks daily (Beijing time) and cumulative unique players & games', () => {
+  const day1 = Date.UTC(2026, 10, 27, 16, 30, 0); // 2026-11-28 00:30 Beijing time
+  const day2 = Date.UTC(2026, 10, 28, 16, 30, 0); // 2026-11-29 00:30 Beijing time
+  assert.equal(beijingDateKey(day1), '2026-11-28');
+  assert.equal(beijingDateKey(day2), '2026-11-29');
+
+  let store = createEmptyStats();
+  store = applyStatsEvent(store, { type: 'room_created', visitorHash: 'u1' }, day1);
+  store = applyStatsEvent(store, { type: 'room_joined', visitorHash: 'u2' }, day1);
+  store = applyStatsEvent(store, { type: 'room_joined', visitorHash: 'u1' }, day1); // duplicate u1 same day
+  store = applyStatsEvent(store, {
+    type: 'game_started',
+    mode: 'full',
+    playerCount: 5,
+    visitorHashes: ['u1', 'u2', 'u3', 'u4', 'u5'],
+  }, day1);
+  store = applyStatsEvent(store, { type: 'game_finished', winner: 'good' }, day1);
+
+  // Day 2: u1 returns + new player u6 + offline dealer game
+  store = applyStatsEvent(store, { type: 'room_created', visitorHash: 'u1' }, day2);
+  store = applyStatsEvent(store, { type: 'offline_game_started', playerCount: 6, visitorHash: 'u6' }, day2);
+
+  const report = buildStatsReport(store, { days: 7, now: day2 });
+  assert.equal(report.todayDate, '2026-11-29');
+  assert.equal(report.today.uniquePlayers, 2); // u1 + u6
+  assert.equal(report.today.gamesStarted, 1);
+  assert.equal(report.today.offlineGamesStarted, 1);
+  assert.equal(report.totals.uniquePlayers, 6); // u1..u6 deduplicated across days!
+  assert.equal(report.totals.gamesStarted, 2);
+  assert.equal(report.totals.fullGamesStarted, 1);
+  assert.equal(report.totals.offlineGamesStarted, 1);
+  assert.equal(report.totals.gamesFinished, 1);
+  assert.equal(report.totals.goodWins, 1);
+  assert.equal(report.totals.roomsCreated, 2);
+  assert.equal(report.daily[1].date, '2026-11-28');
+  assert.equal(report.daily[1].uniquePlayers, 5);
 });

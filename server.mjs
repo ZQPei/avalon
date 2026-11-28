@@ -10,12 +10,14 @@ import {
   roomRequest,
   roomRoute,
 } from './room-service.mjs';
+import { applyStatsEvent, buildStatsReport, createEmptyStats, hashVisitor } from './stats-service.mjs';
 
 const port = Number(process.env.PORT ?? 8767);
 const host = process.env.BIND_HOST ?? '127.0.0.1';
 const publicOrigin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN).origin : '';
 const rooms = new Map();
 const roomLimit = 200;
+let statsStore = createEmptyStats();
 
 const media = {
   html: 'text/html; charset=utf-8',
@@ -34,10 +36,19 @@ function json(response, code, data) {
   response.end(JSON.stringify(data));
 }
 
+function recordEvents(events) {
+  if (!events?.length) return;
+  for (const ev of events) statsStore = applyStatsEvent(statsStore, ev);
+}
+
 async function handleApi(request, response, url) {
   const { method, headers } = request;
   if (method === 'GET' && url.pathname === '/api/health') {
     return json(response, 200, { online: true, publicOrigin });
+  }
+  if (method === 'GET' && url.pathname === '/api/stats') {
+    const days = Number(url.searchParams.get('days') || 30);
+    return json(response, 200, buildStatsReport(statsStore, { days }));
   }
   if (method === 'POST' && headers.origin) {
     const sameHost =
@@ -45,6 +56,16 @@ async function handleApi(request, response, url) {
       headers.origin === 'http://' + headers.host ||
       (publicOrigin && headers.origin === publicOrigin);
     if (!sameHost) throw new RequestError(403, '请从游戏页面打开联机。');
+  }
+
+  const visitorHash = method === 'POST'
+    ? await hashVisitor(headers['x-visitor-id'] || request.socket.remoteAddress || '')
+    : '';
+
+  if (method === 'POST' && url.pathname === '/api/stats/offline') {
+    const data = await readJson(headers['content-type'], request);
+    recordEvents([{ type: 'offline_game_started', playerCount: data.playerCount, visitorHash }]);
+    return json(response, 200, { ok: true });
   }
   if (method === 'POST' && url.pathname === '/api/rooms') {
     const data = await readJson(headers['content-type'], request);
@@ -54,8 +75,9 @@ async function handleApi(request, response, url) {
     if (rooms.size >= roomLimit) throw new RequestError(503, '房间数量已达上限，请稍后再试。');
     let id;
     do { id = newRoomId(); } while (rooms.has(id));
-    const { room, body } = createRoom(id, data, publicOrigin);
+    const { room, body, statsEvents } = createRoom(id, data, publicOrigin, visitorHash);
     rooms.set(id, room);
+    recordEvents(statsEvents);
     return json(response, 201, body);
   }
 
@@ -71,8 +93,9 @@ async function handleApi(request, response, url) {
     authorization: headers.authorization,
     since: url.searchParams.get('since'),
     publicOrigin,
+    visitorHash,
   });
-  // Clean up empty rooms
+  recordEvents(result.statsEvents);
   const current = rooms.get(id);
   if (current && current.members.length === 0) rooms.delete(id);
   return json(response, result.status, result.body);

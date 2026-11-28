@@ -12,12 +12,14 @@ const appEl = document.querySelector('#app');
 const modalEl = document.querySelector('#modal');
 const toastEl = document.querySelector('#toast');
 const topbarRoomBtn = document.querySelector('#topbar-room-btn');
+const statsBtn = document.querySelector('#stats-btn');
 const rulesBtn = document.querySelector('#rules-btn');
 const themeBtn = document.querySelector('#theme-btn');
 const brandHomeBtn = document.querySelector('#brand-home');
 
 const ROOM_SERVER = document.querySelector('meta[name="room-server"]')?.content?.trim() || '';
 const SESSION_KEY = 'avalon.online.session';
+const VISITOR_KEY = 'avalon.visitor.id';
 const NICK_KEY = 'avalon.nickname';
 const THEME_KEY = 'play-hub-theme';
 const ROOM_CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
@@ -142,11 +144,21 @@ function apiOrigin() {
   return ROOM_SERVER || location.origin;
 }
 
+function getVisitorId() {
+  let id = loadString(VISITOR_KEY, '');
+  if (!id) {
+    const bytes = crypto.getRandomValues(new Uint8Array(12));
+    id = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    saveString(VISITOR_KEY, id);
+  }
+  return id;
+}
+
 async function apiRequest(path, body = null, seatToken = '') {
   const response = await fetch(new URL(path, apiOrigin()), {
     method: body ? 'POST' : 'GET',
     headers: {
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(body ? { 'Content-Type': 'application/json', 'X-Visitor-Id': getVisitorId() } : {}),
       ...(seatToken ? { Authorization: 'Bearer ' + seatToken } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -360,6 +372,115 @@ function openInviteModal() {
     </div>
   `;
   modalEl.showModal();
+}
+
+function renderStatsContent(report) {
+  const t = report.totals || {};
+  const today = report.today || {};
+  const decided = (t.goodWins || 0) + (t.evilWins || 0);
+  const goodRate = decided > 0 ? Math.round(((t.goodWins || 0) / decided) * 100) : null;
+
+  const recent14 = (report.daily || []).slice(0, 14).reverse();
+  const maxGames = Math.max(1, ...recent14.map(d => d.gamesStarted || 0));
+  const barsHtml = recent14
+    .map(d => {
+      const val = d.gamesStarted || 0;
+      const pct = val > 0 ? Math.max(12, Math.round((val / maxGames) * 100)) : 0;
+      const label = d.date.slice(5);
+      return `
+        <div class="bar-col" title="${esc(d.date)}：${val} 盘，${d.uniquePlayers} 人">
+          <div class="bar-fill ${val === 0 ? 'zero' : ''}" style="height: ${val === 0 ? 4 : Math.round(pct * 0.78)}px;"></div>
+          <span class="bar-day">${esc(label.slice(3))}</span>
+        </div>
+      `;
+    })
+    .join('');
+
+  const tableRows = (report.daily || [])
+    .filter((d, idx) => idx < 7 || d.gamesStarted > 0 || d.roomsCreated > 0 || d.uniquePlayers > 0)
+    .map(d => {
+      const modeDetail = `${d.fullGamesStarted}/${d.dealerGamesStarted}/${d.offlineGamesStarted}`;
+      return `
+        <tr>
+          <td><strong>${esc(d.date)}</strong>${d.date === report.todayDate ? ' <span class="tag gold">今日</span>' : ''}</td>
+          <td>${d.uniquePlayers}</td>
+          <td><strong>${d.gamesStarted}</strong> <span class="muted small">(${modeDetail})</span></td>
+          <td>${d.roomsCreated}</td>
+          <td>${d.gamesFinished} <span class="muted small">(${d.goodWins}蓝/${d.evilWins}红)</span></td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="stats-kpi-grid">
+      <div class="kpi-card">
+        <span class="kpi-label">独立使用人数（今日 / 累积）</span>
+        <div class="kpi-main">${today.uniquePlayers ?? 0} / ${t.uniquePlayers ?? 0}</div>
+        <span class="kpi-sub">累积参战座次 ${t.gamePlayerSeats ?? 0} 人次</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">开局盘数（今日 / 累积）</span>
+        <div class="kpi-main">${today.gamesStarted ?? 0} / ${t.gamesStarted ?? 0}</div>
+        <span class="kpi-sub">线上 ${t.fullGamesStarted ?? 0} · 面杀 ${t.dealerGamesStarted ?? 0} · 传阅 ${t.offlineGamesStarted ?? 0}</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">创建房间数（今日 / 累积）</span>
+        <div class="kpi-main">${today.roomsCreated ?? 0} / ${t.roomsCreated ?? 0}</div>
+        <span class="kpi-sub">累积入座 ${t.playerJoins ?? 0} 人次</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">完赛盘数与胜率（累积）</span>
+        <div class="kpi-main">${t.gamesFinished ?? 0} 盘</div>
+        <span class="kpi-sub">${goodRate !== null ? `蓝方 ${t.goodWins} 胜 (${goodRate}%) · 红方 ${t.evilWins} 胜` : '暂无完赛胜负记录'}</span>
+      </div>
+    </div>
+    <div class="rules-section">
+      <h3>近 14 天每日开局盘数趋势</h3>
+      <div class="stats-bars">${barsHtml}</div>
+    </div>
+    <div class="rules-section" style="margin-bottom: 0;">
+      <h3>每日明细（北京时间 · 盘数括号内为 线上/面杀/传阅）</h3>
+      <div class="table-scroll">
+        <table class="history-table" style="min-width: 460px;">
+          <thead><tr><th>日期</th><th>独立人数</th><th>开局盘数</th><th>建房数</th><th>完赛 (蓝/红)</th></tr></thead>
+          <tbody>${tableRows}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+async function openStatsModal() {
+  modalEl.innerHTML = `
+    <div class="modal-header">
+      <h2 id="modal-title">阿瓦隆使用统计</h2>
+      <button type="button" class="btn btn-sm" data-modal-close>关闭</button>
+    </div>
+    <p class="muted">正在加载每日与累积统计数据…</p>
+  `;
+  if (!modalEl.open) modalEl.showModal();
+  try {
+    const report = await apiRequest('/api/stats?days=30');
+    modalEl.innerHTML = `
+      <div class="modal-header">
+        <h2 id="modal-title">阿瓦隆使用统计</h2>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sm" data-stats-refresh>刷新</button>
+          <button type="button" class="btn btn-sm" data-modal-close>关闭</button>
+        </div>
+      </div>
+      ${renderStatsContent(report)}
+    `;
+  } catch (err) {
+    modalEl.innerHTML = `
+      <div class="modal-header">
+        <h2 id="modal-title">阿瓦隆使用统计</h2>
+        <button type="button" class="btn btn-sm" data-modal-close>关闭</button>
+      </div>
+      <div class="banner warn"><span>${esc(err.message || '暂时无法获取统计数据。')}</span></div>
+    `;
+  }
 }
 
 function openRulesModal() {
@@ -1432,11 +1553,15 @@ brandHomeBtn.addEventListener('click', () => {
 });
 
 topbarRoomBtn.addEventListener('click', openInviteModal);
+statsBtn.addEventListener('click', () => { void openStatsModal(); });
 rulesBtn.addEventListener('click', openRulesModal);
 
 modalEl.addEventListener('click', event => {
   if (event.target === modalEl || event.target.closest('[data-modal-close]')) {
     modalEl.close();
+  }
+  if (event.target.closest('[data-stats-refresh]')) {
+    void openStatsModal();
   }
   const copyCode = event.target.closest('[data-copy-code]');
   if (copyCode) void copyText(copyCode.dataset.copyCode, '已复制房间号');
@@ -1701,6 +1826,9 @@ document.addEventListener('click', async event => {
         state.pass.cursor = 0;
         state.pass.revealedAll = false;
         state.pass.step = 'cover';
+        if (state.onlineAvailable) {
+          void apiRequest('/api/stats/offline', { playerCount: players.length }).catch(() => {});
+        }
         render();
       } catch (err) {
         showToast(err.message || '发牌失败，请检查角色配置。', true);
@@ -1745,7 +1873,9 @@ document.addEventListener('visibilitychange', () => {
 
 // --- Bootstrap ---
 async function init() {
-  const urlCode = normalizeCode(new URLSearchParams(location.search).get('room'));
+  const params = new URLSearchParams(location.search);
+  const urlCode = normalizeCode(params.get('room'));
+  const wantStats = params.get('stats') === '1';
   if (ROOM_CODE_RE.test(urlCode)) {
     state.requestedRoom = urlCode;
   }
@@ -1756,6 +1886,9 @@ async function init() {
     if (resumed) return;
   }
   if (state.screen === 'home') render();
+  if (wantStats && state.onlineAvailable) {
+    void openStatsModal();
+  }
 }
 
 void init();

@@ -64,7 +64,7 @@ export async function readJson(contentType, stream) {
   return data;
 }
 
-function seatMember(room, data) {
+function seatMember(room, data, visitorHash = '') {
   const name = typeof data.name === 'string' ? data.name.trim() : '';
   if (!name || [...name].length > 16 || /[\p{C}]/u.test(name)) {
     throw new RequestError(400, '请填写 1–16 个字符的昵称。');
@@ -73,7 +73,7 @@ function seatMember(room, data) {
     throw new RequestError(409, '这个昵称房间里已有人使用。');
   }
   const id = 'p' + (room.nextMemberSeq++);
-  const player = { id, name, token: randomToken(24) };
+  const player = { id, name, token: randomToken(24), visitorHash: visitorHash || '' };
   room.members.push(player);
   if (!room.customConfig) {
     room.options = defaultOptionsForCount(room.members.length);
@@ -109,7 +109,7 @@ function buildView(room, player, publicOrigin) {
   };
 }
 
-export function createRoom(id, data, publicOrigin) {
+export function createRoom(id, data, publicOrigin, visitorHash = '') {
   const mode = data?.mode === 'dealer' ? 'dealer' : 'full';
   const room = {
     id,
@@ -123,15 +123,16 @@ export function createRoom(id, data, publicOrigin) {
     game: null,
     touched: Date.now(),
   };
-  const member = seatMember(room, data);
+  const member = seatMember(room, data, visitorHash);
   room.ownerId = member.id;
   return {
     room,
     body: { token: member.token, room: buildView(room, member, publicOrigin) },
+    statsEvents: [{ type: 'room_created', visitorHash }],
   };
 }
 
-export function roomRequest(room, { method, endpoint, data, authorization, since, publicOrigin }) {
+export function roomRequest(room, { method, endpoint, data, authorization, since, publicOrigin, visitorHash = '' }) {
   if (!room || Date.now() - room.touched >= roomLifetime) {
     throw new RequestError(404, '房间不存在或已过期。');
   }
@@ -146,10 +147,11 @@ export function roomRequest(room, { method, endpoint, data, authorization, since
     }
     if (room.game) throw new RequestError(409, '对局已经开始，无法加入新玩家。');
     if (room.members.length >= 10) throw new RequestError(409, '房间已满（最多 10 人）。');
-    const member = seatMember(room, data);
+    const member = seatMember(room, data, visitorHash);
     return {
       status: 201,
       body: { token: member.token, room: buildView(room, member, publicOrigin) },
+      statsEvents: [{ type: 'room_joined', visitorHash }],
     };
   }
 
@@ -181,6 +183,8 @@ export function roomRequest(room, { method, endpoint, data, authorization, since
     room.touched = Date.now();
     return { status: 200, body: { left: true } };
   }
+
+  const statsEvents = [];
 
   if (endpoint === 'config') {
     if (!isOwner) throw new RequestError(403, '只有房主可以修改房间配置。');
@@ -238,14 +242,27 @@ export function roomRequest(room, { method, endpoint, data, authorization, since
         mode: room.mode,
         ownerId: room.ownerId || room.members[0].id,
       });
+      statsEvents.push({
+        type: 'game_started',
+        mode: room.mode,
+        playerCount: room.members.length,
+        visitorHashes: room.members.map(m => m.visitorHash).filter(Boolean),
+      });
     } catch (error) {
       if (error instanceof EngineError) throw new RequestError(error.status, error.message);
       throw error;
     }
   } else if (endpoint === 'action') {
     if (!room.game) throw new RequestError(409, '当前没有进行中的对局。');
+    const wasGameOver = room.game.phase === 'gameover';
     try {
       room.game = applyAction(room.game, member.id, data.action);
+      if (!wasGameOver && room.game.phase === 'gameover') {
+        statsEvents.push({
+          type: 'game_finished',
+          winner: room.game.winner,
+        });
+      }
     } catch (error) {
       if (error instanceof EngineError) throw new RequestError(error.status, error.message);
       throw error;
@@ -259,5 +276,5 @@ export function roomRequest(room, { method, endpoint, data, authorization, since
 
   room.revision += 1;
   room.touched = Date.now();
-  return { status: 200, body: { room: buildView(room, member, publicOrigin) } };
+  return { status: 200, body: { room: buildView(room, member, publicOrigin) }, statsEvents };
 }
