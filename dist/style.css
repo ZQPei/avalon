@@ -180,6 +180,12 @@ a {
 .pill-btn:hover {
   border-color: var(--gold);
 }
+.hub-link {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+}
 
 .room-pill {
   color: var(--gold);
