@@ -11,10 +11,12 @@ import {
 } from './room-service.mjs';
 import { applyStatsEvent, buildStatsReport, hashVisitor } from './stats-service.mjs';
 import { getMatchSqlite, listMatchesSqlite, saveMatchSqlite } from './history-service.mjs';
+import { handleMemberRequest } from './member-service.mjs';
 
 const STATS_DO_NAME = '__STATS__';
 const HISTORY_DO_NAME = '__HISTORY__';
 const PRESENCE_DO_NAME = '__PRESENCE__';
+const MEMBERS_DO_NAME = '__MEMBERS__';
 const PRESENCE_TTL_MS = 75 * 1000;
 const MEMBER_ONLINE_TTL_MS = 15 * 1000;
 const matchDetailRoute = /^\/api\/matches\/([a-z0-9_-]{6,64})$/;
@@ -203,6 +205,16 @@ export class Room extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/member/')) {
+      try {
+        return await this.ctx.blockConcurrencyWhile(async () => {
+          const res = await handleMemberRequest(this.ctx.storage.sql, request, url);
+          return json(res.body, res.status);
+        });
+      } catch (error) {
+        return errorResponse(error);
+      }
+    }
     if (url.pathname === '/api/presence') {
       try {
         return await this.handlePresenceRequest(request, url);
@@ -324,6 +336,9 @@ async function route(request, url, env) {
   }
   if (url.pathname === '/api/presence' && (method === 'GET' || method === 'POST')) {
     return env.ROOMS.getByName(PRESENCE_DO_NAME).fetch(request);
+  }
+  if (url.pathname.startsWith('/api/member/') && (method === 'GET' || method === 'POST')) {
+    return env.ROOMS.getByName(MEMBERS_DO_NAME).fetch(request);
   }
   if (
     (method === 'GET' && url.pathname === '/api/stats') ||
